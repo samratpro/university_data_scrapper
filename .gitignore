@@ -1,0 +1,9 @@
+/venv
+/_pycache_
+.idea
+asia.csv
+europe.csv
+north_america.csv
+latin_america.csv
+africa.csv
+oceania.csv
