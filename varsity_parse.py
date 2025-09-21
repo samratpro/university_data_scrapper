@@ -1,9 +1,10 @@
-from time import sleep
 from bs4 import BeautifulSoup as bs
 import random
 import urllib3
 from http.cookiejar import CookieJar
 import logging
+import httpx
+from urllib.parse import urljoin
 
 logging.basicConfig(
     level=logging.DEBUG,
@@ -38,58 +39,6 @@ http = urllib3.PoolManager(
         'Connection': 'keep-alive',
     }
 )
-
-bachelor_subjects_filter = [
-    # Science
-    "Physics", "Chemistry", "Biology", "Mathematics", "Statistics", "Zoology", "Botany",
-    "Microbiology", "Biochemistry", "Genetics", "Earth Science",
-    "Geology", "Astronomy", "Fisheries", "Marine Biology", "Applied Mathematics", "Life Sciences",
-    "Nanoscience", "Forensic", "Nuclear", "Renewable Energy", "Nutrition",
-    # Engineering & Technology
-    "Civil", "Mechanical", "Electrical", "Electronics",
-    "Computer", "Software", "Chemical", "Biomedical",
-    "Aerospace", "Aeronautical", "Avionics", "Mechatronics", "Robotics", "Petroleum",
-    "Telecommunication", "Automobile", "Automotive", "Environmental",
-    "Mining", "Industrial", "Marine", "Artificial Intelligence", "AI", "Cybersecurity", "Network",
-    "Communication", "Textile", "Production",
-    # Medical & Health Sciences
-    "Medicine", "Surgery", "Dentistry", "Nursing", "Pharmacy", "Public Health", "Physiotherapy",
-    "Occupational Therapy", "Biomedical Science", "Medical Laboratory Technology", "Nutrition and Dietetics",
-    "Clinical Medicine", "Radiology", "Optometry", "Pathology", "Psychology", "Anatomy", "Physiology",
-    "Health Administration", "Speech and Hearing",
-    # Commerce & Management
-    "Accounting", "Finance", "Business", "BBA", "HRM", "Marketing", "Human Resource Management",
-    "Banking", "Insurance", "commerce", "Supply Chain Management", "Economics", "Management",
-    "Entrepreneurship", "Retail Management", "Auditing",
-    "Investment Management", "Actuarial Science", "Commerce", "Economics", "Logistics Management",
-    # Arts & Humanities
-    "History", "Political Science", "Sociology", "Philosophy", "Geography", "Anthropology",
-    "Psychology", "Linguistics", "English Literature", "Foreign Languages",
-    "Gender Studies", "Area Studies", "Archaeology", "Religious Studies", "Islamic Studies",
-    "Fine Arts", "Musicology", "Photography",
-    # Law & Legal Studies
-    "Law", "LLB", "Criminology", "Forensic", "International Law", "Corporate Law",
-    "Cyber Law", "Environmental Law", "Intellectual Property Law",
-    # Education & Teaching
-    "Education", "Childhood Education", "Special Education", "Physical Education",
-    # Media & Communication
-    "Journalism", "Mass Communication", "Media", "Advertising", "Film", "Cinema", "Broadcasting", "Digital Marketing",
-    # Design & Architecture
-    "Architecture", "Interior Design", "Fashion Design", "Graphic Design", "Planning", "Landscape Architecture",
-    # Agriculture & Environment
-    "Agriculture", "Horticulture", "Forestry", "Fisheries", "Animal Science", "Soil Science",
-    # Hospitality & Tourism
-    "Hotel Management", "Hospitality", "Tourism",
-    # Social Services
-    "Social",
-    # Aviation & Maritime
-    "Aviation", "Transportation",
-    # Library & Information Science
-    "Library Science",
-    # Other Specialized
-    "religion", "Islamic", "Military", "Sports", "Yoga", "Biotechnology", "Neuroscience"
-]
-
 
 # https://edurank.org/geo/
 def varsity_parse(url):
@@ -134,10 +83,22 @@ def varsity_parse(url):
 
     world_rank, continent_rank, country_rank, city_rank = '', '', '', ''
     if soup.find("td", {"class": "ranks__rank"}):
-        world_rank = soup.find_all("span", {"class": "ranks__place"})[0].text.strip()
-        continent_rank = soup.find_all("span", {"class": "ranks__place"})[1].text.strip()
-        country_rank = soup.find_all("span", {"class": "ranks__place"})[2].text.strip()
-        city_rank = soup.find_all("span", {"class": "ranks__place"})[3].text.strip()
+        try:
+            world_rank = soup.find_all("span", {"class": "ranks__place"})[0].text.strip()
+        except:
+            pass
+        try:
+            continent_rank = soup.find_all("span", {"class": "ranks__place"})[1].text.strip()
+        except:
+            pass
+        try:
+            country_rank = soup.find_all("span", {"class": "ranks__place"})[2].text.strip()
+        except:
+            pass
+        try:
+            city_rank = soup.find_all("span", {"class": "ranks__place"})[3].text.strip()
+        except:
+            pass
 
     def filter_dict(filter_list, td_dicts):
         for x in filter_list:
@@ -156,14 +117,14 @@ def varsity_parse(url):
         if dt and dd:
             data[dt.text.strip()] = dd.text.strip()
 
-    acceptance_rate = filter_dict(["Acceptance rate"], data)
-    university_type = filter_dict(["Type"], data)
-    funding = filter_dict(["Funding"], data)
-    highest_degree = filter_dict(["Highest Degree"], data)
-    website = filter_dict(["Website"], data)
-    publications = filter_dict(["Publications"], data)
-    citations = filter_dict(["Citations"], data)
-    languages = filter_dict(["Languages"], data)
+    acceptance_rate = filter_dict(["Acceptance rate"], data) or ""
+    university_type = filter_dict(["Type"], data) or ""
+    funding = filter_dict(["Funding"], data) or ""
+    highest_degree = filter_dict(["Highest Degree"], data) or ""
+    website = filter_dict(["Website"], data) or ""
+    publications = filter_dict(["Publications"], data) or ""
+    citations = filter_dict(["Citations"], data) or ""
+    languages = filter_dict(["Languages"], data) or ""
 
     td_dicts = {}
     trs = soup.find_all('tr')
@@ -177,32 +138,41 @@ def varsity_parse(url):
             second_td = trs_td[1].text.strip().encode("utf-8").decode()
             td_dicts[first_td] = second_td
 
-    alternative_names = filter_dict(["Alternative names"], td_dicts)
-    founded = filter_dict(["Founded"], td_dicts)
-    accreditation = filter_dict(["Accreditation"], td_dicts)
-    address = filter_dict(["Address"], td_dicts)
-    motto = filter_dict(["Motto"], td_dicts)
-    city_population = filter_dict(["City population"], td_dicts)
+    alternative_names = filter_dict(["Alternative names"], td_dicts) or ""
+    founded = filter_dict(["Founded"], td_dicts) or ""
+    accreditation = filter_dict(["Accreditation"], td_dicts) or ""
+    address = filter_dict(["Address"], td_dicts) or ""
+    motto = filter_dict(["Motto"], td_dicts) or ""
+    city_population = filter_dict(["City population"], td_dicts) or ""
 
     bachelor_cost, masters_cost, phd_cost = '', '', ''
-
     section_all = soup.find_all("section")
     for section in section_all:
         h2 = section.find("h2")
         if h2 and "tuition" in h2.text.lower():
-            table = section.find("tbody")
+            table = section.find("table")
             if table:
+                table_string = str(table).replace("th", 'td')
+                table = bs(table_string, 'html.parser')
                 trs = table.find_all("tr")
+                cost_i = 1
                 for tr in trs:
                     tds = tr.find_all('td')
-                    if len(tds) >= 2:  # Ensure there are enough <td> elements
-                        program = tds[0].text.lower().strip()
-                        if 'bachelor' in program or "student" in program or "international" in program or "undergraduate" in program:
+                    if len(tds) == 2:
+                        if cost_i == (2 if len(trs) > 1 else 1):
                             bachelor_cost = tds[1].text.strip()
-                        elif 'master' in program or "graduate" in program or "postgraduate" in program or "msc" in program:
+                        elif cost_i == (3 if len(trs) > 1 else 2):
                             masters_cost = tds[1].text.strip()
-                        elif 'phd' in program or "doctorate" in program or 'doctoral' in program:
+                        elif cost_i == (4 if len(trs) > 1 else 3):
                             phd_cost = tds[1].text.strip()
+                    elif len(tds) == 3:
+                        if cost_i == (2 if len(trs) > 1 else 1):
+                            bachelor_cost = tds[2].text.strip()
+                        elif cost_i == (3 if len(trs) > 1 else 2):
+                            masters_cost = tds[2].text.strip()
+                        elif cost_i == (4 if len(trs) > 1 else 3):
+                            phd_cost = tds[2].text.strip()
+                    cost_i += 1
 
     bachelor_subjects, master_subjects, phd_subjects = '', '', ''
     subject_table = soup.find("table", {"class": "table-collapsing table-collapsing--collapsed"})
@@ -232,11 +202,15 @@ def varsity_parse(url):
                 master_subjects += subjects
             else:
                 phd_subjects += subjects
+        else:
+            if "bachelor" in subject_title.lower():
+                bachelor_subjects += subjects
+            elif "master" in subject_title.lower():
+                master_subjects += subjects
+            elif "ph" in subject_title.lower() or "doctor" in subject_title.lower():
+                phd_subjects += subjects
         subject_i += 1
-    if not bachelor_subjects:
-        for subject in bachelor_subjects_filter:
-            if subject.lower() in soup.text.lower():
-                bachelor_subjects += f"{subject}, "
+
 
     social_soup = soup.find("ul", {"class": "nav justify-content-center"})
     facebook_link, twitter_link, linkedin_link, youtube_link, instagram_link = '', '', '', '', ''
@@ -256,10 +230,102 @@ def varsity_parse(url):
             else:
                 print("No social link found.")
 
+    # validation part ***********************
     alumni_link = ''
-    alumni_response = http.request("GET", f"{url}/alumni/")
+    alumni_response = http.request("GET", f"{url}alumni/", retries=urllib3.Retry(total=1, backoff_factor=1))
     if alumni_response.status == 200:
-        alumni_link = f"{url}/alumni/"
+        alumni_link = f"{url}alumni/"
+
+    # fix logo
+    if not logo_img and website:  # Check if logo_img is empty and website is not None or empty
+        try:
+            favicon = httpx.get(f"https://{website}", verify=False)
+            if favicon.status_code == 200:
+                favicon_soup = bs(favicon.content, 'html.parser')
+                link = favicon_soup.find('link', rel='icon')
+                if not link:
+                    link = favicon_soup.find('link', rel='shortcut icon')
+                if link:
+                    logo_img = link.get('href')
+                    if logo_img and not logo_img.startswith('http'):
+                        logo_img = urljoin(f"https://{website}", logo_img)
+                    print(f"Found logo_img for {website}: {logo_img}")
+                else:
+                    print(f"No logo_img found for {website}")
+            else:
+                print(f"Failed to fetch favicon for {website}: Status code {favicon.status_code}")
+        except Exception as e:
+            print(f"Error fetching favicon for {website}: {e}")
+
+    # fix highest degree
+    if not highest_degree:
+        if len(phd_subjects) > 0:
+            highest_degree = "PhD"
+        elif len(master_subjects) > 0:
+            highest_degree = "Master"
+        else:
+            highest_degree = "Bachelor"
+
+    # fix subjects
+    fix_bachelor_subject, fix_master_subject, fix_phd_subject = '', '', ''
+    if len(bachelor_subjects) == 0 or len(master_subjects) == 0 or len(phd_subjects) == 0:
+        subject_sections = soup.find_all("section")
+        for subject_section in subject_sections:
+            if "programs and degrees" in subject_section.text.lower():
+                subject_table = subject_section.find_all("table")
+                if subject_table:
+                    if len(subject_table) == 1:
+                        subject_body = subject_table[0].find("tbody")
+                        try:
+                            subject_rows = subject_body.find_all("tr")
+                            for subject_row in subject_rows:
+                                subject_name = subject_row.find("th").text.strip()
+                                if subject_row.find_all("td")[0].text.strip() == "Yes":
+                                    fix_bachelor_subject += f"{subject_name}, "
+                                if subject_row.find_all("td")[1].text.strip() == "Yes":
+                                    fix_master_subject += f"{subject_name}, "
+                                if subject_row.find_all("td")[2].text.strip() == "Yes":
+                                    fix_phd_subject += f"{subject_name}, "
+                        except:
+                            try:
+                                tds_sub = subject_body.find_all("td")
+                                tds_sub_i = 0
+                                for tds in tds_sub:
+                                    if tds_sub_i == 0:
+                                        fix_bachelor_subject += tds.text.strip() + ', '
+                                    if tds_sub_i == 1:
+                                        fix_master_subject += tds.text.strip() + ', '
+                                    if tds_sub_i == 2:
+                                        fix_phd_subject += tds.text.strip() + ', '
+                                    tds_sub_i += 1
+                            except:
+                                pass
+                    else:
+                        try:
+                            subject_body = subject_table[1].find("tbody")
+                            tds_sub_i = 0
+                            tds_sub = subject_body.find_all("td")
+                            for tds in tds_sub:
+                                if tds_sub_i == 0:
+                                    fix_bachelor_subject += tds.text.strip() + ', '
+                                if tds_sub_i == 1:
+                                    fix_master_subject += tds.text.strip() + ', '
+                                if tds_sub_i == 2:
+                                    fix_phd_subject += tds.text.strip() + ', '
+                                tds_sub_i += 1
+                        except:
+                            pass
+        if len(bachelor_subjects) == 0:
+            bachelor_subjects = fix_bachelor_subject
+        if len(master_subjects) == 0:
+            master_subjects = fix_master_subject
+        if len(phd_subjects) == 0:
+            phd_subjects = fix_phd_subject
+
+    if len(bachelor_subjects) == 0:
+        bachelor_subjects = "Science, Arts, Business Study"
+
+
 
     # print("Source : ", response.url)
     # print("continent:", continent)

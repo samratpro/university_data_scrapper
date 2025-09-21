@@ -4,334 +4,328 @@ import random
 import urllib3
 from http.cookiejar import CookieJar
 import logging
-import cloudscraper
-scraper = cloudscraper.create_scraper()  # Create a CloudScraper instance
+import httpx
+from varsity_parse import varsity_parse
+import os, csv
+import threading
+from queue import Queue
+import json
+from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import pickle
 
 logging.basicConfig(
     level=logging.DEBUG,
-    format='%(asctime)s - %(message)s',
+    format='%(asctime)s - %(threadName)s - %(message)s',
     handlers=[
-        logging.StreamHandler(),  # Output to console
-        logging.FileHandler('scraper.log')  # Save logs to a file for later analysis
+        logging.StreamHandler(),
+        logging.FileHandler('scraper.log')
     ]
 )
 logger = logging.getLogger(__name__)
 
-# Initialize a CookieJar to handle cookies
-cookie_jar = CookieJar()
 
-# Define a list of User-Agent strings
-user_agents = [
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:89.0) Gecko/20100101 Firefox/89.0',
-]
+class UniversityScraper:
+    def __init__(self, num_threads=10):
+        self.num_threads = num_threads
+        self.file_name = 'asia.csv'
+        self.progress_file = 'scraper_progress.json'
+        self.processed_urls_file = 'processed_urls.pkl'
+        self.missing_urls_file = 'missing_universities.txt'
 
-# Create a PoolManager instance with cookie support
-http = urllib3.PoolManager(
-    cert_reqs='CERT_REQUIRED',
-    num_pools=10,
-    maxsize=10,
-    headers={
-        'User-Agent': random.choice(user_agents),
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.5',
-        'Referer': 'https://www.google.com/',
-        'Connection': 'keep-alive',
-    }
-)
+        # Thread-safe locks
+        self.csv_lock = threading.Lock()
+        self.progress_lock = threading.Lock()
+        self.processed_lock = threading.Lock()
 
+        # Load existing progress
+        self.processed_urls = self.load_processed_urls()
+        self.progress_data = self.load_progress()
 
-bachelor_subjects_filter = [
-    # Science
-    "Physics", "Chemistry", "Biology", "Mathematics", "Statistics", "Zoology", "Botany",
-    "Microbiology", "Biochemistry", "Genetics", "Earth Science",
-    "Geology", "Astronomy", "Fisheries","Marine Biology", "Applied Mathematics", "Life Sciences",
-    "Nanoscience", "Forensic", "Nuclear", "Renewable Energy", "Nutrition",
-    # Engineering & Technology
-    "Civil", "Mechanical", "Electrical", "Electronics",
-    "Computer", "Software", "Chemical", "Biomedical",
-    "Aerospace", "Aeronautical","Avionics", "Mechatronics", "Robotics", "Petroleum",
-    "Telecommunication", "Automobile", "Automotive", "Environmental",
-    "Mining", "Industrial", "Marine", "Artificial Intelligence", "AI", "Cybersecurity", "Network",
-    "Communication", "Textile", "Production",
-    # Medical & Health Sciences
-    "Medicine", "Surgery", "Dentistry", "Nursing", "Pharmacy", "Public Health", "Physiotherapy",
-    "Occupational Therapy", "Biomedical Science", "Medical Laboratory Technology", "Nutrition and Dietetics",
-    "Clinical Medicine", "Radiology", "Optometry", "Pathology", "Psychology", "Anatomy", "Physiology",
-    "Health Administration", "Speech and Hearing",
-    # Commerce & Management
-    "Accounting", "Finance", "Business", "BBA", "HRM", "Marketing", "Human Resource Management",
-    "Banking", "Insurance", "commerce", "Supply Chain Management", "Economics", "Management",
-    "Entrepreneurship", "Retail Management", "Auditing",
-    "Investment Management", "Actuarial Science", "Commerce", "Economics", "Logistics Management",
-    # Arts & Humanities
-    "History", "Political Science", "Sociology", "Philosophy", "Geography", "Anthropology",
-    "Psychology", "Linguistics", "English Literature", "Foreign Languages",
-    "Gender Studies", "Area Studies", "Archaeology", "Religious Studies", "Islamic Studies",
-    "Fine Arts", "Musicology", "Photography",
-    # Law & Legal Studies
-    "Law", "LLB", "Criminology", "Forensic", "International Law", "Corporate Law",
-    "Cyber Law", "Environmental Law", "Intellectual Property Law",
-    # Education & Teaching
-    "Education", "Childhood Education", "Special Education", "Physical Education",
-    # Media & Communication
-    "Journalism", "Mass Communication", "Media", "Advertising", "Film","Cinema", "Broadcasting","Digital Marketing",
-    # Design & Architecture
-    "Architecture", "Interior Design", "Fashion Design", "Graphic Design", "Planning", "Landscape Architecture",
-    # Agriculture & Environment
-    "Agriculture", "Horticulture", "Forestry", "Fisheries", "Animal Science", "Soil Science",
-    # Hospitality & Tourism
-    "Hotel Management", "Hospitality", "Tourism",
-    # Social Services
-    "Social",
-    # Aviation & Maritime
-    "Aviation", "Transportation",
-    # Library & Information Science
-    "Library Science",
-    # Other Specialized
-    "religion", "Islamic", "Military", "Sports", "Yoga", "Biotechnology", "Neuroscience"
-]
+        # Define CSV headers
+        self.csv_headers = [
+            "source", "continent", "country", "state", "city", "university_name",
+            "world_rank", "continent_rank", "country_rank", "city_rank", "logo_img",
+            "acceptance_rate", "university_type", "funding", "highest_degree",
+            "website", "publications", "citations", "languages", "alternative_names",
+            "founded", "accreditation", "address", "motto", "city_population",
+            "bachelor_cost", "masters_cost", "phd_cost", "bachelor_subjects",
+            "master_subjects", "phd_subjects", "facebook_link", "twitter_link",
+            "linkedin_link", "youtube_link", "instagram_link", "alumni_link"
+        ]
 
+        # User agents for rotation
+        self.user_agents = [
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:89.0) Gecko/20100101 Firefox/89.0',
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Edge/91.0.864.59'
+        ]
 
-# https://edurank.org/geo/
-url = "https://edurank.org/uni/green-university-of-bangladesh/"
-response = http.request("GET", url)  # https://edurank.org/uni/technical-university-of-denmark/
-if response.status == 200:
-    soup = bs(response.data, 'html.parser')
-    continent, country, state, city, university_name = '', '', '', '', ''
-    try:
-        nav_soup = soup.find("nav", {"aria-label": "breadcrumb"})
-        if nav_soup:
-            spans = nav_soup.find_all("span")
-            if len(spans) == 5:
-                continent = spans[1].text.strip() if len(spans) > 1 else ""
-                country = spans[2].text.strip() if len(spans) > 2 else ""
-                state = country
-                city = spans[3].text.strip() if len(spans) > 3 else ""
-                university_name = spans[4].text.strip() if len(spans) > 4 else ""
+    def get_http_client(self):
+        """Create a thread-local HTTP client"""
+        return urllib3.PoolManager(
+            cert_reqs='CERT_REQUIRED',
+            num_pools=5,
+            maxsize=5,
+            headers={
+                'User-Agent': random.choice(self.user_agents),
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.5',
+                'Referer': 'https://www.google.com/',
+                'Connection': 'keep-alive',
+            }
+        )
+
+    def load_processed_urls(self):
+        """Load previously processed URLs"""
+        try:
+            if os.path.exists(self.processed_urls_file):
+                with open(self.processed_urls_file, 'rb') as f:
+                    return set(pickle.load(f))
+            return set()
+        except Exception as e:
+            logger.error(f"Error loading processed URLs: {e}")
+            return set()
+
+    def save_processed_urls(self):
+        """Save processed URLs to file"""
+        try:
+            with self.processed_lock:
+                with open(self.processed_urls_file, 'wb') as f:
+                    pickle.dump(list(self.processed_urls), f)
+        except Exception as e:
+            logger.error(f"Error saving processed URLs: {e}")
+
+    def load_progress(self):
+        """Load progress data"""
+        try:
+            if os.path.exists(self.progress_file):
+                with open(self.progress_file, 'r') as f:
+                    return json.load(f)
+            return {
+                'total_sitemaps': 0,
+                'processed_sitemaps': 0,
+                'total_universities': 0,
+                'processed_universities': 0,
+                'successful_scrapes': 0,
+                'failed_scrapes': 0,
+                'start_time': None,
+                'last_update': None
+            }
+        except Exception as e:
+            logger.error(f"Error loading progress: {e}")
+            return {}
+
+    def save_progress(self):
+        """Save progress data"""
+        try:
+            with self.progress_lock:
+                self.progress_data['last_update'] = datetime.now().isoformat()
+                with open(self.progress_file, 'w') as f:
+                    json.dump(self.progress_data, f, indent=2)
+        except Exception as e:
+            logger.error(f"Error saving progress: {e}")
+
+    def update_progress(self, **kwargs):
+        """Update progress counters"""
+        with self.progress_lock:
+            for key, value in kwargs.items():
+                if key in self.progress_data:
+                    if isinstance(value, int):
+                        self.progress_data[key] += value
+                    else:
+                        self.progress_data[key] = value
+        self.save_progress()
+
+    def write_to_csv(self, data):
+        """Thread-safe CSV writing"""
+        try:
+            with self.csv_lock:
+                file_exists = os.path.isfile(self.file_name)
+                with open(self.file_name, mode='a', newline='', encoding='utf-8') as file:
+                    writer = csv.DictWriter(file, fieldnames=self.csv_headers)
+                    if not file_exists:
+                        writer.writeheader()
+                    writer.writerow(data)
+            return True
+        except Exception as e:
+            logger.error(f"Error writing to CSV: {e}")
+            return False
+
+    def write_missing_url(self, url):
+        """Write missing URL to file"""
+        try:
+            with open(self.missing_urls_file, "a") as f:
+                f.write(f"{url}\n")
+        except Exception as e:
+            logger.error(f"Error writing missing URL: {e}")
+
+    def process_university_url(self, url, thread_id):
+        """Process a single university URL"""
+        try:
+            # Check if already processed
+            with self.processed_lock:
+                if url in self.processed_urls:
+                    logger.info(f"Thread-{thread_id}: URL already processed: {url}")
+                    return True
+
+                # Mark as being processed
+                self.processed_urls.add(url)
+
+            logger.info(f"Thread-{thread_id}: Processing university: {url}")
+
+            # Add random delay to avoid overwhelming the server
+            sleep(random.uniform(0.5, 2.0))
+
+            # Parse university data
+            varsity_data = varsity_parse(url)
+
+            if varsity_data:
+                if self.write_to_csv(varsity_data):
+                    logger.info(f"Thread-{thread_id}: Successfully scraped and saved: {url}")
+                    self.update_progress(successful_scrapes=1)
+                    return True
+                else:
+                    logger.error(f"Thread-{thread_id}: Failed to write CSV for: {url}")
+                    self.update_progress(failed_scrapes=1)
+                    return False
             else:
-                continent = spans[1].text.strip() if len(spans) > 1 else ""
-                country = spans[2].text.strip() if len(spans) > 2 else ""
-                state = spans[3].text.strip() if len(spans) > 3 else ""
-                city = spans[4].text.strip() if len(spans) > 4 else ""
-                university_name = spans[5].text.strip() if len(spans) > 5 else ""
-        else:
-            print("Breadcrumb navigation not found on the page.")
+                logger.warning(f"Thread-{thread_id}: No data returned for: {url}")
+                self.write_missing_url(url)
+                self.update_progress(failed_scrapes=1)
+                return False
 
-    except IndexError:
-        print("Error: Could not extract information from the breadcrumb. The structure might have changed.")
-    except Exception as e:
-        print(f"An unexpected error occurred: {e}")
+        except Exception as e:
+            logger.error(f"Thread-{thread_id}: Error processing {url}: {e}")
+            self.update_progress(failed_scrapes=1)
+            return False
+        finally:
+            self.update_progress(processed_universities=1)
+            # Save progress every 10 processed URLs
+            if self.progress_data['processed_universities'] % 10 == 0:
+                self.save_processed_urls()
 
-    logo_img = ''
-    logo = soup.find("img", {"class": "logos--uni-page"})
-    if logo:
-        if "png" in logo.get("src"):
-            logo_img = logo.get("src")
-    else:
-        print("Logo image not found on the page.")
+    def get_all_university_urls(self):
+        """Extract all university URLs from sitemaps"""
+        logger.info("Starting to collect university URLs from sitemaps...")
+        university_urls = []
 
-    print("logo_img: ", logo_img)
+        try:
+            http = self.get_http_client()
+            xml_sitemap = "https://edurank.org/sitemap_index.xml"
+            xml_response = http.request('GET', xml_sitemap)
 
-    world_rank, continent_rank, country_rank, city_rank = '', '', '', ''
-    if soup.find("td", {"class": "ranks__rank"}):
-        world_rank = soup.find_all("span", {"class": "ranks__place"})[0].text.strip()
-        continent_rank = soup.find_all("span", {"class": "ranks__place"})[1].text.strip()
-        country_rank = soup.find_all("span", {"class": "ranks__place"})[2].text.strip()
-        city_rank = soup.find_all("span", {"class": "ranks__place"})[3].text.strip()
+            if xml_response.status != 200:
+                logger.error(f"Failed to fetch sitemap index: {xml_response.status}")
+                return []
 
-    def filter_dict(filter_list, td_dicts):
-        for x in filter_list:
-            if x in td_dicts.keys():
-                return td_dicts[x]
+            xml_soup = bs(xml_response.data, 'html.parser')
+            sitemaps = xml_soup.find_all('sitemap')
 
+            self.update_progress(total_sitemaps=len([s for s in sitemaps if "/uni-sitemap" in s.find('loc').text]))
 
-    data = {}
-    for div in soup.find_all("div", class_="col-6"):
-        dt = div.find("dt", class_="dl-data__name")
-        dd = div.find("dd", class_="dl-data__data")
-        if dt and dd:
-            data[dt.text.strip()] = dd.text.strip()
-    for div in soup.find_all("div", class_="col-12"):
-        dt = div.find("dt", class_="dl-data__name")
-        dd = div.find("dd", class_="dl-data__data")
-        if dt and dd:
-            data[dt.text.strip()] = dd.text.strip()
+            for sitemap in sitemaps:
+                loc = sitemap.find('loc').text
+                if "/uni-sitemap" in loc:
+                    try:
+                        logger.info(f"Processing sitemap: {loc}")
+                        xml_uni_response = http.request('GET', loc)
 
-    acceptance_rate = filter_dict(["Acceptance rate"], data)
-    university_type = filter_dict(["Type"], data)
-    funding = filter_dict(["Funding"], data)
-    highest_degree = filter_dict(["Highest Degree"], data)
-    website = filter_dict(["Website"], data)
-    publications = filter_dict(["Publications"], data)
-    citations = filter_dict(["Citations"], data)
-    languages = filter_dict(["Languages"], data)
+                        if xml_uni_response.status == 200:
+                            xml_uni_soup = bs(xml_uni_response.data, 'html.parser')
+                            xml_uni_urls = xml_uni_soup.find_all('url')
 
-    td_dicts = {}
-    trs = soup.find_all('tr')
-    for trs_2 in trs:
-        trs_str = str(trs_2).replace("</th>", "</td>").replace("<th>", "<td>").replace("<th", "<td").strip()
-        trs_soup = bs(trs_str, "html.parser")
-        # print(trs_soup)
-        trs_td = trs_soup.find_all("td")
-        if len(trs_td) == 2:
-            first_td = trs_td[0].text.strip().encode("utf-8").decode()
-            second_td = trs_td[1].text.strip().encode("utf-8").decode()
-            td_dicts[first_td] = second_td
+                            for xml_uni_url in xml_uni_urls:
+                                xml_uni_loc = xml_uni_url.find('loc').text
+                                # Filter out non-university pages
+                                if not "/alumni/" in xml_uni_loc and not "/rankings/" in xml_uni_loc:
+                                    university_urls.append(xml_uni_loc)
 
-    alternative_names = filter_dict(["Alternative names"], td_dicts)
-    founded = filter_dict(["Founded"], td_dicts)
-    accreditation = filter_dict(["Accreditation"], td_dicts)
-    address = filter_dict(["Address"], td_dicts)
-    motto = filter_dict(["Motto"], td_dicts)
-    city_population = filter_dict(["City population"], td_dicts)
+                            self.update_progress(processed_sitemaps=1)
+                            logger.info(f"Found {len(xml_uni_urls)} URLs in sitemap: {loc}")
+                        else:
+                            logger.error(f"Failed to fetch sitemap: {loc}, status: {xml_uni_response.status}")
 
-    bachelor_cost, masters_cost, phd_cost = '', '', ''
+                    except Exception as e:
+                        logger.error(f"Error processing sitemap {loc}: {e}")
+                        continue
 
-    section_all = soup.find_all("section")
-    for section in section_all:
-        h2 = section.find("h2")
-        if h2 and "tuition" in h2.text.lower():
-            table = section.find("tbody")
-            if table:
-                trs = table.find_all("tr")
-                for tr in trs:
-                    tds = tr.find_all('td')
-                    if len(tds) >= 2:  # Ensure there are enough <td> elements
-                        program = tds[0].text.lower().strip()
-                        if 'bachelor' in program or "student" in program or "international" in program or "undergraduate" in program:
-                            bachelor_cost = tds[1].text.strip()
-                        elif 'master' in program or "graduate" in program or "postgraduate" in program or "msc" in program:
-                            masters_cost = tds[1].text.strip()
-                        elif 'phd' in program or "doctorate" in program or 'doctoral' in program:
-                            phd_cost = tds[1].text.strip()
+            # Remove duplicates and already processed URLs
+            university_urls = list(set(university_urls))
+            with self.processed_lock:
+                university_urls = [url for url in university_urls if url not in self.processed_urls]
 
-    bachelor_subjects, master_subjects, phd_subjects = '', '', ''
-    subject_table = soup.find("table", {"class": "table-collapsing table-collapsing--collapsed"})
-    trs = subject_table.find_all("tr") if subject_table else []
-    subject_i = 1
-    for tr in trs:
-        subjects = tr.find("td").text.strip()
-        subject_title = tr.find("th").text.strip()
-        if subject_i == 1:
-            if "master" in subject_title.lower():
-                master_subjects += subjects
-            elif "phd" in subject_title.lower():
-                phd_subjects += subjects
-            else:
-                bachelor_subjects += subjects
-        elif subject_i == 2:
-            if "bachelor" in subject_title.lower():
-                bachelor_subjects += subjects
-            elif "phd" in subject_title.lower():
-                phd_subjects += subjects
-            else:
-                master_subjects += subjects
-        elif subject_i == 3:
-            if "bachelor" in subject_title.lower():
-                bachelor_subjects += subjects
-            elif "master" in subject_title.lower():
-                master_subjects += subjects
-            else:
-                phd_subjects += subjects
-        subject_i += 1
-    if not bachelor_subjects:
-        for subject in bachelor_subjects_filter:
-            if subject.lower() in soup.text.lower():
-                bachelor_subjects += f"{subject}, "
+            self.update_progress(total_universities=len(university_urls))
+            logger.info(f"Total unique university URLs to process: {len(university_urls)}")
 
-    social_soup = soup.find("ul", {"class": "nav justify-content-center"})
-    facebook_link, twitter_link, linkedin_link, youtube_link, instagram_link = '', '', '', '', ''
-    social_links = social_soup.find_all("a", href=True) if social_soup else []
-    if len(social_links) > 0:
-        for social_link in social_links:
-            if "facebook" in social_link['href'].lower():
-                facebook_link = social_link['href']
-            elif "twitter" in social_link['href'].lower():
-                twitter_link = social_link['href']
-            elif "linkedin" in social_link['href'].lower():
-                linkedin_link = social_link['href']
-            elif "youtube" in social_link['href']:
-                youtube_link = social_link['href']
-            elif "instagram" in social_link['href']:
-                instagram_link = social_link['href']
-            else:
-                print("No social link found.")
+            return university_urls
 
-    social_soup = soup.find("ul", {"class": "nav justify-content-center"})
-    facebook_link, twitter_link, linkedin_link, youtube_link, instagram_link = '', '', '', '', ''
-    social_links = social_soup.find_all("a", href=True) if social_soup else []
-    if len(social_links) > 0:
-        for social_link in social_links:
-            if "facebook" in social_link['href'].lower():
-                facebook_link = social_link['href']
-            elif "twitter" in social_link['href'].lower():
-                twitter_link = social_link['href']
-            elif "linkedin" in social_link['href'].lower():
-                linkedin_link = social_link['href']
-            elif "youtube" in social_link['href']:
-                youtube_link = social_link['href']
-            elif "instagram" in social_link['href']:
-                instagram_link = social_link['href']
-            else:
-                print("No social link found.")
+        except Exception as e:
+            logger.error(f"Error getting university URLs: {e}")
+            return []
 
-    alumni_link = ''
-    alumni_response = http.request("GET", f"{url}/alumni/")
-    if alumni_response.status == 200:
-        alumni_link = f"{url}/alumni/"
+    def run_scraper(self):
+        """Main scraper function with multi-threading"""
+        start_time = datetime.now()
+        self.update_progress(start_time=start_time.isoformat())
 
-    print("Source : ", response.url)
-    print("continent:", continent)
-    print("country:", country)
-    print("State:", state)
-    print("city :", city)
-    print("university_name :", university_name)
+        logger.info(f"Starting university scraper with {self.num_threads} threads...")
 
-    print("world_rank :", world_rank)
-    print("continent_rank:", continent_rank)
-    print("country_rank:", country_rank)
-    print("city_rank:", city_rank)
-    print("World Rank:", world_rank)
+        # Get all university URLs
+        university_urls = self.get_all_university_urls()
 
-    print("Acceptance Rate:", acceptance_rate)
-    print("University Type:", university_type)
-    print("Funding:", funding)
-    print("Highest Degree:", highest_degree)
-    print("Website:", website)
-    print("Publications:", publications)
-    print("Citations:", citations)
-    print("Languages:", languages)
+        if not university_urls:
+            logger.error("No university URLs found to process")
+            return
 
-    print("Alternative Names:", alternative_names)
-    print("Founded:", founded)
-    print("Accreditation:", accreditation)
-    print("Address:", address)
-    print("Motto:", motto)
-    print("City Population:", city_population)
+        logger.info(f"Starting to scrape {len(university_urls)} universities using {self.num_threads} threads...")
 
-    print("Bachelor Tuition Cost:", bachelor_cost)
-    print("Masters Tuition Cost:", masters_cost)
-    print("PhD Tuition Cost:", phd_cost)
+        # Process URLs using ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=self.num_threads, thread_name_prefix="Scraper") as executor:
+            # Submit all tasks
+            future_to_url = {
+                executor.submit(self.process_university_url, url, i % self.num_threads): url
+                for i, url in enumerate(university_urls)
+            }
 
-    print("Bachelor Subjects:", bachelor_subjects.strip(), '\n')
-    print("Master Subjects:", master_subjects.strip(), '\n')
-    print("PhD Subjects:", phd_subjects.strip(), '\n')
+            # Process completed tasks
+            for future in as_completed(future_to_url):
+                url = future_to_url[future]
+                try:
+                    result = future.result()
+                    if result:
+                        logger.info(f"Successfully completed: {url}")
+                    else:
+                        logger.warning(f"Failed to process: {url}")
+                except Exception as e:
+                    logger.error(f"Exception occurred while processing {url}: {e}")
 
-    print("Bachelor Subjects:", bachelor_subjects.strip(), '\n')
-    print("Master Subjects:", master_subjects.strip(), '\n')
-    print("PhD Subjects:", phd_subjects.strip(), '\n')
-    print("facebook_link:", facebook_link)
-    print("twitter_link:", twitter_link)
-    print("linkedin_link:", linkedin_link)
-    print("youtube_link:", youtube_link)
-    print("instagram_link:", instagram_link)
+        # Final save
+        self.save_processed_urls()
+        self.save_progress()
 
-    print("Alumni Link:", alumni_link)
+        # Print final statistics
+        end_time = datetime.now()
+        duration = end_time - start_time
+
+        logger.info("=" * 60)
+        logger.info("SCRAPING COMPLETED")
+        logger.info("=" * 60)
+        logger.info(f"Total duration: {duration}")
+        logger.info(f"Total universities found: {self.progress_data['total_universities']}")
+        logger.info(f"Universities processed: {self.progress_data['processed_universities']}")
+        logger.info(f"Successful scrapes: {self.progress_data['successful_scrapes']}")
+        logger.info(f"Failed scrapes: {self.progress_data['failed_scrapes']}")
+        logger.info(f"Success rate: {(self.progress_data['successful_scrapes'] / max(1, self.progress_data['processed_universities']) * 100):.2f}%")
+        logger.info("=" * 60)
 
 
+def main():
+    scraper = UniversityScraper(num_threads=10)
+    scraper.run_scraper()
 
 
-else:
-    print(f"Failed to fetch the webpage. Status code: {response.status}")
+if __name__ == "__main__":
+    main()

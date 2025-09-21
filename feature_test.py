@@ -95,53 +95,66 @@ bachelor_subjects_filter = [
 
 
 # URL to scrape
-url = 'https://edurank.org/uni/bangabandhu-sheikh-mujib-medical-university/'
+url = 'https://edurank.org/uni/aachen-university-of-applied-sciences/'  #https://edurank.org/uni/hebei-university/
 
-try:
-    # Make the initial request
-    logger.debug(f"Initiating request to main URL: {url}")
-    response = http.request('GET', url, retries=urllib3.Retry(total=5, backoff_factor=1))
 
-    # Parse the HTML content
-    soup = bs(response.data, 'html.parser')
+# Make the initial request
+logger.debug(f"Initiating request to main URL: {url}")
+response = http.request('GET', url, retries=urllib3.Retry(total=5, backoff_factor=1))
 
-    bachelor_subjects, master_subjects, phd_subjects = '', '', ''
-    subject_table = soup.find("table", {"class": "table-collapsing table-collapsing--collapsed"})
-    trs = subject_table.find_all("tr") if subject_table else []
-    subject_i = 1
-    for tr in trs:
-        subjects = tr.find("td").text.strip()
-        subject_title = tr.find("th").text.strip()
-        if subject_i == 1:
-            if "master" in subject_title.lower():
-                master_subjects += subjects
-            elif "phd" in subject_title.lower():
-                phd_subjects += subjects
+# Parse the HTML content
+soup = bs(response.data, 'html.parser')
+
+bachelor_cost, masters_cost, phd_cost = '', '', ''
+
+fix_bachelor_subject, fix_master_subject, fix_phd_subject = '', '', ''
+subject_sections = soup.find_all("section")
+for subject_section in subject_sections:
+    if "programs and degrees" in subject_section.text.lower():
+        subject_table = subject_section.find_all("table")
+        if subject_table:
+            if len(subject_table) == 1:
+                subject_body = subject_table[0].find("tbody")
+                try:
+                    subject_rows = subject_body.find_all("tr")
+                    for subject_row in subject_rows:
+                        subject_name = subject_row.find("th").text.strip()
+                        if subject_row.find_all("td")[0].text.strip() == "Yes":
+                            fix_bachelor_subject += f"{subject_name}, "
+                        if subject_row.find_all("td")[1].text.strip() == "Yes":
+                            fix_master_subject += f"{subject_name}, "
+                        if subject_row.find_all("td")[2].text.strip() == "Yes":
+                            fix_phd_subject += f"{subject_name}, "
+                except:
+                    try:
+                        tds_sub = subject_body.find_all("td")
+                        tds_sub_i = 0
+                        for tds in tds_sub:
+                            if tds_sub_i == 0:
+                                fix_bachelor_subject += tds.text.strip() + ', '
+                            if tds_sub_i == 1:
+                                fix_master_subject += tds.text.strip() + ', '
+                            if tds_sub_i == 2:
+                                fix_phd_subject += tds.text.strip() + ', '
+                            tds_sub_i += 1
+                    except:
+                        pass
             else:
-                bachelor_subjects += subjects
-        elif subject_i == 2:
-            if "bachelor" in subject_title.lower():
-                bachelor_subjects += subjects
-            elif "phd" in subject_title.lower():
-                phd_subjects += subjects
-            else:
-                master_subjects += subjects
-        elif subject_i == 3:
-            if "bachelor" in subject_title.lower():
-                bachelor_subjects += subjects
-            elif "master" in subject_title.lower():
-                master_subjects += subjects
-            else:
-                phd_subjects += subjects
-        subject_i += 1
-    if not bachelor_subjects:
-        for subject in bachelor_subjects_filter:
-            if subject.lower() in soup.text.lower():
-                bachelor_subjects += f"{subject}, "
+                try:
+                    subject_body = subject_table[1].find("tbody")
+                    tds_sub_i = 0
+                    tds_sub = subject_body.find_all("td")
+                    for tds in tds_sub:
+                        if tds_sub_i == 0:
+                            fix_bachelor_subject += tds.text.strip() + ', '
+                        if tds_sub_i == 1:
+                            fix_master_subject += tds.text.strip() + ', '
+                        if tds_sub_i == 2:
+                            fix_phd_subject += tds.text.strip() + ', '
+                        tds_sub_i += 1
+                except:
+                    pass
 
-    print("Bachelor Subjects:", bachelor_subjects.strip(), '\n')
-    print("Master Subjects:", master_subjects.strip(), '\n')
-    print("PhD Subjects:", phd_subjects.strip(), '\n')
-
-except Exception as e:
-    logger.error(f"Failed to fetch or parse the main webpage: {str(e)}")
+print("Bachelor Subjects: ", fix_bachelor_subject, "\n\n")
+print("Master Subjects: ", fix_master_subject, "\n\n")
+print("PhD Subjects: ", fix_phd_subject, "\n\n")

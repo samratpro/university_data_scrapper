@@ -1,0 +1,32 @@
+give me all education scholarship of India for international students
+with each scholarship I want these column data base csv file
+1. Scholarship name
+2. continent name
+3. Country Name
+4. Provider Organization
+5. tuition coverage (eg Full, Partial, or percentage)
+6. Living Cost amount
+7. travel cost amount
+8. Health insurance 
+9. Degree Level (eg: Bachelor, Masters, PhD)
+10. Subject list eg, (Computer Science, LAW,  Phycology, Electrical Engineerinng, Medicine )
+11. CGPA base scoring
+12. Research Paper scoring
+13. Subject Relevancy priority percentage 
+14. Job experience base scoring
+15. SOP base Scoring 
+16. Recommendation Letter base scoring 
+17. Motivation Letter base scoring 
+18. Language Prophecy (eg: IELTS, Toefl, German etc) 
+19. Language Prophecy base scoring
+20. Relevant Project base scoring
+21. Leadership base scoring
+22. Awards base scoring 
+23. Application or scholarship info URL 
+24. Application Fee
+25. Interview Required
+26. Nationality Eligibility (e.g., All nationalities, Specific countries, Developing countries only)
+27. Host Countries/Institutions
+28. Age Limit 
+29. Reporting Requirements
+30. Duration
